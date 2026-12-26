@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pocket Signal Pro</title>
+<script>
+var s = document.createElement('script');
+s.src = 'https://' + 'telegram.org/js/telegram-web-app.js';
+s.onload = function() { if (window.Telegram && window.Telegram.WebApp) window.Telegram.WebApp.expand(); };
+document.head.appendChild(s);
+</script>
+<style>
+:root {
+--bg: #0f1115;
+--card: #181b22;
+--gold: #d4af37;
+--gold-bright: #f3ce5a;
+--text: #f0f0f0;
+--muted: #8a92a6;
+--green: #00c853;
+--red: #ff3d00;
+}
+* { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+body { background: var(--bg); color: var(--text); margin: 0; padding: 16px; }
+.header { text-align: center; margin-bottom: 16px; }
+.header h1 { color: var(--gold); font-size: 20px; margin: 0 0 4px; letter-spacing: 1px; }
+.header p { color: var(--muted); font-size: 12px; margin: 0; }
+.search-box {
+width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #2a2f3d;
+background: var(--card); color: var(--text); margin-bottom: 12px; font-size: 14px;
+}
+.pairs-grid {
+display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
+max-height: 230px; overflow-y: auto; margin-bottom: 16px; padding-right: 4px;
+}
+.pair-btn {
+background: var(--card); border: 1px solid #2a2f3d; color: var(--text);
+padding: 10px 8px; border-radius: 10px; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.pair-btn.selected { border-color: var(--gold); background: rgba(212, 175, 55, 0.15); color: var(--gold-bright); }
+.section-title { font-size: 13px; color: var(-
