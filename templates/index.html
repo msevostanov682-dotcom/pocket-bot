@@ -15,7 +15,7 @@
             --green: #00c853;
             --red: #ff3d00;
         }
-        * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
         body { background: var(--bg); color: var(--text); margin: 0; padding: 16px; }
         .header { text-align: center; margin-bottom: 16px; }
         .header h1 { color: var(--gold); font-size: 20px; margin: 0 0 4px; letter-spacing: 1px; }
@@ -26,26 +26,36 @@
         }
         .pairs-grid {
             display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
-            max-height: 230px; overflow-y: auto; margin-bottom: 16px; padding-right: 4px;
+            max-height: 220px; overflow-y: auto; margin-bottom: 16px; padding-right: 4px;
         }
         .pair-btn {
             background: var(--card); border: 1px solid #2a2f3d; color: var(--text);
             padding: 10px 8px; border-radius: 10px; font-size: 13px; font-weight: 600; cursor: pointer;
         }
-        .pair-btn.selected { border-color: var(--gold); background: rgba(212, 175, 55, 0.15); color: var(--gold-bright); }
-        .section-title { font-size: 13px; color: var(--muted); margin-bottom: 8px; display: flex; justify-content: space-between; }
-        .time-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+        .pair-btn.selected {
+            border-color: var(--gold); background: rgba(212, 175, 55, 0.15); color: var(--gold-bright);
+        }
+        .section-title {
+            font-size: 13px; color: var(--muted); margin-bottom: 8px; display: flex; justify-content: space-between;
+        }
+        .time-grid {
+            display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 16px;
+        }
         .time-btn {
             background: var(--card); border: 1px solid #2a2f3d; color: var(--text);
-            padding: 10px 0; border-radius: 10px; font-weight: 600; cursor: pointer;
+            padding: 10px 2px; border-radius: 10px; font-size: 12px; font-weight: 600; cursor: pointer;
         }
-        .time-btn.selected { border-color: var(--gold); background: rgba(212, 175, 55, 0.15); color: var(--gold-bright); }
-        .slider-box { background: var(--card); padding: 12px; border-radius: 12px; border: 1px solid #2a2f3d; margin-bottom: 16px; }
+        .time-btn.selected {
+            border-color: var(--gold); background: rgba(212, 175, 55, 0.15); color: var(--gold-bright);
+        }
+        .slider-box {
+            background: var(--card); padding: 12px; border-radius: 12px; border: 1px solid #2a2f3d; margin-bottom: 16px;
+        }
         input[type="range"] { width: 100%; accent-color: var(--gold); }
         .action-btn {
             width: 100%; padding: 14px; border-radius: 12px; border: none;
             background: linear-gradient(135deg, var(--gold), var(--gold-bright));
-            color: #000; font-size: 16px; font-weight: 700; cursor: pointer;
+            color: #000; font-size: 15px; font-weight: 700; cursor: pointer;
         }
         .action-btn:disabled { opacity: 0.6; }
         .result-card {
@@ -62,7 +72,7 @@
 <body>
     <div class="header">
         <h1>POCKET SIGNAL PRO</h1>
-        <p>Валютные пары • EMA 9/21 + RSI (14)</p>
+        <p>EMA + RSI + Stochastic + MACD + Bollinger + ATR</p>
     </div>
 
     <input type="text" class="search-box" id="searchInput" placeholder="Поиск валютной пары (например, EUR/USD)..." oninput="renderPairs()">
@@ -78,10 +88,11 @@
 
     <div class="section-title"><span>Время экспирации:</span></div>
     <div class="time-grid">
-        <button class="time-btn selected" onclick="selectTime(1, this)">1 мин</button>
-        <button class="time-btn" onclick="selectTime(3, this)">3 мин</button>
-        <button class="time-btn" onclick="selectTime(5, this)">5 мин</button>
-        <button class="time-btn" onclick="selectTime(15, this)">15 мин</button>
+        <button class="time-btn" onclick="selectTime(10, this)">10 сек</button>
+        <button class="time-btn" onclick="selectTime(15, this)">15 сек</button>
+        <button class="time-btn" onclick="selectTime(60, this)">1 мин</button>
+        <button class="time-btn selected" onclick="selectTime(180, this)">3 мин</button>
+        <button class="time-btn" onclick="selectTime(300, this)">5 мин</button>
     </div>
 
     <button class="action-btn" id="getBtn" onclick="requestSignal()">ПОЛУЧИТЬ СИГНАЛ</button>
@@ -89,9 +100,9 @@
     <div class="disclaimer">Источник: Yahoo Finance. Сигналы ориентировочные и не являются гарантией результата.</div>
 
     <script>
-        const FOREX = {{ forex_pairs | tojson }};
+        const FOREX = {{ pairs | tojson }};
         let selectedPair = FOREX[0];
-        let selectedTime = 1;
+        let selectedTime = 180;
 
         function renderPairs() {
             const query = document.getElementById('searchInput').value.toLowerCase();
@@ -107,8 +118,8 @@
             });
         }
 
-        function selectTime(min, el) {
-            selectedTime = min;
+        function selectTime(sec, el) {
+            selectedTime = sec;
             document.querySelectorAll('.time-btn').forEach(b => b.classList.remove('selected'));
             el.classList.add('selected');
         }
@@ -126,37 +137,35 @@
                 const res = await fetch('/api/signal', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ pair: selectedPair, timeframe: selectedTime })
+                    body: JSON.stringify({ pair: selectedPair, expiration: selectedTime })
                 });
                 const data = await res.json();
 
                 if (data.error) {
-                    card.innerHTML = `<div class="dir-wait">ОШИБКА</div><div class="meta">${data.error}</div>`;
-                } else {
-                    let dirClass = 'dir-wait';
-                    if (data.direction.includes('BUY')) dirClass = 'dir-buy';
-                    if (data.direction.includes('SELL')) dirClass = 'dir-sell';
-
-                    const filterNote = data.confidence < minConf
-                        ? `<br><span style="color:#ff9800;">⚠️ Расчётная точность (${data.confidence}%) ниже выбранного вами фильтра (${minConf}%).</span>`
-                        : '';
-
+                    card.innerHTML = `<div class="dir-wait">НЕТ ДАННЫХ</div><div class="meta">${data.error}</div>`;
+                } else if (data.direction === 'WAIT' || data.confidence < minConf) {
                     card.innerHTML = `
-                        <div style="display:flex; justify-content:space-between; align-items:center;">
-                            <strong>${data.pair} (${data.timeframe})</strong>
-                            <span style="color:var(--gold); font-weight:700;">Вероятность: ${data.confidence}%</span>
-                        </div>
-                        <div class="${dirClass}" style="margin-top:8px;">${data.direction}</div>
+                        <div class="dir-wait">ЖДАТЬ ⏳ (СЛАБЫЙ ВХОД)</div>
                         <div class="meta">
-                            ${data.status}<br>
-                            Цена: <strong>${data.price}</strong> | RSI (14): <strong>${data.rsi}</strong>
-                            ${filterNote}
-                        </div>
-                    `;
+                            Пара: <strong>${selectedPair}</strong> (${data.expiration})<br>
+                            Точность: <strong>${data.confidence}%</strong> (ниже вашего фильтра ${minConf}%)<br>
+                            Причина: ${data.details}
+                        </div>`;
+                } else {
+                    const isBuy = data.direction === 'BUY';
+                    const cls = isBuy ? 'dir-buy' : 'dir-sell';
+                    const label = isBuy ? 'ВВЕРХ (BUY) 🟢' : 'ВНИЗ (SELL) 🔴';
+                    card.innerHTML = `
+                        <div class="${cls}">${label}</div>
+                        <div class="meta">
+                            Пара: <strong>${selectedPair}</strong> • Время: <strong>${data.expiration}</strong><br>
+                            Цена: <strong>${data.price}</strong> • Точность: <strong>${data.confidence}%</strong> (${data.score})<br>
+                            Подтверждение: ${data.details}
+                        </div>`;
                 }
                 card.style.display = 'block';
             } catch (e) {
-                card.innerHTML = `<div class="dir-wait">ОШИБКА СЕТИ</div><div class="meta">Не удалось связаться с сервером.</div>`;
+                card.innerHTML = `<div class="dir-wait">ОШИБКА СЕТИ</div><div class="meta">Не удалось получить ответ от сервера.</div>`;
                 card.style.display = 'block';
             } finally {
                 btn.disabled = false;
