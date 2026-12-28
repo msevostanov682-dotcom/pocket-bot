@@ -72,54 +72,14 @@ def calc_atr(df, period=14):
     return tr.rolling(window=period).mean()
 
 def get_strategy_params(expiration_sec):
-    if expiration_sec in (10, 15):
-        return {
-            "label": f"{expiration_sec} сек",
-            "interval": "1m",
-            "period": "1d",
-            "ema_fast": 3,
-            "ema_slow": 8,
-            "rsi_period": 5,
-            "rsi_buy": 25,
-            "rsi_sell": 75,
-            "bb_period": 10,
-        }
-    elif expiration_sec == 60:
-        return {
-            "label": "1 мин",
-            "interval": "1m",
-            "period": "1d",
-            "ema_fast": 5,
-            "ema_slow": 13,
-            "rsi_period": 7,
-            "rsi_buy": 30,
-            "rsi_sell": 70,
-            "bb_period": 14,
-        }
+    if expiration_sec == 60:
+        return {"label": "1 мин", "ema_fast": 5, "ema_slow": 13, "rsi_period": 7, "bb_period": 14}
+    elif expiration_sec == 120:
+        return {"label": "2 мин", "ema_fast": 7, "ema_slow": 17, "rsi_period": 10, "bb_period": 18}
     elif expiration_sec == 180:
-        return {
-            "label": "3 мин",
-            "interval": "1m",
-            "period": "1d",
-            "ema_fast": 9,
-            "ema_slow": 21,
-            "rsi_period": 14,
-            "rsi_buy": 35,
-            "rsi_sell": 65,
-            "bb_period": 20,
-        }
+        return {"label": "3 мин", "ema_fast": 9, "ema_slow": 21, "rsi_period": 14, "bb_period": 20}
     else:
-        return {
-            "label": "5 мин",
-            "interval": "5m",
-            "period": "5d",
-            "ema_fast": 9,
-            "ema_slow": 21,
-            "rsi_period": 14,
-            "rsi_buy": 35,
-            "rsi_sell": 65,
-            "bb_period": 20,
-        }
+        return {"label": "5 мин", "ema_fast": 15, "ema_slow": 35, "rsi_period": 21, "bb_period": 30}
 
 def analyze_pair(pair_name, expiration_sec):
     symbol = FOREX_PAIRS.get(pair_name)
@@ -130,15 +90,15 @@ def analyze_pair(pair_name, expiration_sec):
 
     data = yf.download(
         tickers=symbol,
-        period=cfg["period"],
-        interval=cfg["interval"],
+        period="1d",
+        interval="1m",
         progress=False,
         auto_adjust=False,
         threads=False,
     )
 
-    if data is None or data.empty or len(data) < 25:
-        return {"error": "Нет котировок от Yahoo Finance. Возможно, сейчас выходные (рынок закрыт) или сбой сети."}
+    if data is None or data.empty or len(data) < 42:
+        return {"error": "Нет котировок от Yahoo Finance. Попробуйте через минуту."}
 
     if isinstance(data.columns, pd.MultiIndex):
         data.columns = data.columns.get_level_values(0)
@@ -161,110 +121,136 @@ def analyze_pair(pair_name, expiration_sec):
     _, _, macd_hist = calc_macd(close, 6, 13, 5)
     atr = calc_atr(data, 14)
 
-    c_last = float(close.iloc[-1])
-    o_last = float(open_p.iloc[-1])
-    h_last = float(high.iloc[-1])
-    l_last = float(low.iloc[-1])
+    # Берем ПОСЛЕДНЮЮ ЗАКРЫТУЮ свечу (-2), чтобы не ловить секундный шум текущей свечи (-1)
+    c_closed = float(close.iloc[-2])
+    o_closed = float(open_p.iloc[-2])
+    h_closed = float(high.iloc[-2])
+    l_closed = float(low.iloc[-2])
+    c_live = float(close.iloc[-1])
 
-    ef_last, es_last = float(ema_f.iloc[-1]), float(ema_s.iloc[-1])
-    rsi_last = float(rsi.iloc[-1])
-    k_last, d_last = float(stoch_k.iloc[-1]), float(stoch_d.iloc[-1])
-    hist_last, hist_prev = float(macd_hist.iloc[-1]), float(macd_hist.iloc[-2])
-    atr_last = float(atr.iloc[-1])
-    bb_up_last, bb_low_last = float(bb_upper.iloc[-1]), float(bb_lower.iloc[-1])
+    ef_last, es_last = float(ema_f.iloc[-2]), float(ema_s.iloc[-2])
+    rsi_last = float(rsi.iloc[-2])
+    k_last, d_last = float(stoch_k.iloc[-2]), float(stoch_d.iloc[-2])
+    hist_last, hist_prev = float(macd_hist.iloc[-2]), float(macd_hist.iloc[-3])
+    atr_last = float(atr.iloc[-2])
+    bb_mid_last = float(bb_mid.iloc[-2])
+    bb_up_last, bb_low_last = float(bb_upper.iloc[-2]), float(bb_lower.iloc[-2])
 
-    atr_multiplier = 3.0 if expiration_sec in (10, 15) else 2.2
-    candle_size = h_last - l_last
-    if atr_last > 0 and candle_size > (atr_last * atr_multiplier):
+    # ЗАЩИТА 1: Аномальный скачок свечи (ATR)
+    candle_size = h_closed - l_closed
+    if atr_last > 0 and candle_size > (atr_last * 2.1):
         return {
             "direction": "WAIT",
-            "confidence": 0,
-            "price": round(c_last, 5),
+            "confidence": 40,
+            "price": round(c_live, 5),
             "expiration": cfg["label"],
             "score": "0/5",
-            "details": "Аномальная свеча по ATR — высокий риск резкого отката.",
+            "details": "Аномальный выстрел свечи (ATR) — высокий риск отката на финише.",
         }
+
+    # ЗАЩИТА 2: Уставший тренд (4 закрытые одноцветные свечи подряд)
+    last_4_bull = sum(1 for i in range(-5, -1) if float(close.iloc[i]) > float(open_p.iloc[i]))
+    last_4_bear = sum(1 for i in range(-5, -1) if float(close.iloc[i]) < float(open_p.iloc[i]))
+
+    # ЗАЩИТА 3: Уровни поддержки и сопротивления за последние 30 закрытых свечей
+    recent_high = float(high.iloc[-31:-1].max())
+    recent_low = float(low.iloc[-31:-1].min())
+    channel_height = recent_high - recent_low
+    near_resistance = channel_height > 0 and (recent_high - c_closed) / channel_height < 0.14
+    near_support = channel_height > 0 and (c_closed - recent_low) / channel_height < 0.14
 
     up_score, down_score = 0, 0
     reasons_up, reasons_down = [], []
 
-    # 1. EMA
-    if ef_last > es_last:
+    # 1. EMA + подтверждение текущей живой цены
+    if ef_last > es_last and c_closed > ef_last and c_live >= c_closed:
         up_score += 1
         reasons_up.append(f"EMA {cfg['ema_fast']}>{cfg['ema_slow']}")
-    elif ef_last < es_last:
+    elif ef_last < es_last and c_closed < ef_last and c_live <= c_closed:
         down_score += 1
         reasons_down.append(f"EMA {cfg['ema_fast']}<{cfg['ema_slow']}")
 
-    # 2. RSI
-    if rsi_last < cfg["rsi_buy"]:
+    # 2. RSI (запас хода до перегрева)
+    if 51 < rsi_last < 71:
         up_score += 1
-        reasons_up.append(f"RSI {rsi_last:.1f}")
-    elif rsi_last > cfg["rsi_sell"]:
+        reasons_up.append(f"RSI {rsi_last:.0f}↗")
+    elif 29 < rsi_last < 49:
         down_score += 1
-        reasons_down.append(f"RSI {rsi_last:.1f}")
+        reasons_down.append(f"RSI {rsi_last:.0f}↘")
 
     # 3. Stochastic
-    if k_last < 25 and k_last > d_last:
+    if k_last > d_last and k_last < 76:
         up_score += 1
         reasons_up.append("Stoch ↗")
-    elif k_last > 75 and k_last < d_last:
+    elif k_last < d_last and k_last > 24:
         down_score += 1
         reasons_down.append("Stoch ↘")
 
     # 4. MACD
-    if hist_last > hist_prev:
+    if hist_last > hist_prev and hist_last > 0:
         up_score += 1
         reasons_up.append("MACD +")
-    elif hist_last < hist_prev:
+    elif hist_last < hist_prev and hist_last < 0:
         down_score += 1
         reasons_down.append("MACD -")
 
     # 5. Bollinger Bands
-    if c_last <= bb_low_last:
+    if bb_mid_last < c_closed < bb_up_last:
         up_score += 1
-        reasons_up.append("Нижняя BB")
-    elif c_last >= bb_up_last:
+        reasons_up.append("BB ↗")
+    elif bb_low_last < c_closed < bb_mid_last:
         down_score += 1
-        reasons_down.append("Верхняя BB")
+        reasons_down.append("BB ↘")
 
-    # 6. Фильтр теней свечи (Price Action)
+    # Блокировка, если цена уперлась в уровень или серия затянулась
+    if near_resistance or last_4_bull == 4:
+        up_score -= 2
+    if near_support or last_4_bear == 4:
+        down_score -= 2
+
+    # Фильтр длинных теней свечи
     if candle_size > 0:
-        upper_wick = h_last - max(o_last, c_last)
-        lower_wick = min(o_last, c_last) - l_last
-        if upper_wick / candle_size > 0.55:
+        upper_wick = h_closed - max(o_closed, c_closed)
+        lower_wick = min(o_closed, c_closed) - l_closed
+        if upper_wick / candle_size > 0.48:
             up_score -= 1
-        if lower_wick / candle_size > 0.55:
+        if lower_wick / candle_size > 0.48:
             down_score -= 1
 
-    if up_score >= 2 and up_score > down_score:
-        conf = min(95, 52 + up_score * 9)
+    if up_score >= 4 and up_score > down_score:
+        conf = 83 if up_score == 4 else 92
         return {
             "direction": "BUY",
             "confidence": conf,
-            "price": round(c_last, 5),
+            "price": round(c_live, 5),
             "expiration": cfg["label"],
             "score": f"{up_score}/5",
             "details": ", ".join(reasons_up),
         }
-    elif down_score >= 2 and down_score > up_score:
-        conf = min(95, 52 + down_score * 9)
+    elif down_score >= 4 and down_score > up_score:
+        conf = 83 if down_score == 4 else 92
         return {
             "direction": "SELL",
             "confidence": conf,
-            "price": round(c_last, 5),
+            "price": round(c_live, 5),
             "expiration": cfg["label"],
             "score": f"{down_score}/5",
             "details": ", ".join(reasons_down),
         }
     else:
+        best_score = max(0, max(up_score, down_score))
+        block_note = ""
+        if near_resistance or near_support:
+            block_note = " (цена уперлась в уровень 30м)"
+        elif last_4_bull == 4 or last_4_bear == 4:
+            block_note = " (4 свечи подряд — риск отката)"
         return {
             "direction": "WAIT",
-            "confidence": 40,
-            "price": round(c_last, 5),
+            "confidence": 45 + best_score * 6,
+            "price": round(c_live, 5),
             "expiration": cfg["label"],
-            "score": f"↑{up_score}/5 | ↓{down_score}/5",
-            "details": "Рынок во флэте — нет перевеса индикаторов.",
+            "score": f"{best_score}/5",
+            "details": f"Нет чистого входа ({best_score}/5){block_note}.",
         }
 
 @app.route("/")
@@ -275,7 +261,7 @@ def index():
 def get_signal():
     body = request.get_json() or {}
     pair = body.get("pair", "EUR/USD")
-    exp_sec = int(body.get("expiration", 180))
+    exp_sec = int(body.get("expiration", 120))
     return jsonify(analyze_pair(pair, exp_sec))
 
 @bot.message_handler(commands=["start"])
@@ -284,7 +270,7 @@ def send_welcome(message):
     markup.add(InlineKeyboardButton(text="📊 Открыть Pocket Signal Pro", web_app=WebAppInfo(url=WEBAPP_URL)))
     bot.send_message(
         message.chat.id,
-        "Добро пожаловать в *Pocket Signal Pro*!\n\nНажмите кнопку ниже, чтобы выбрать пару, время экспирации (от 10 сек до 5 мин) и получить расчёт по 6 индикаторам.",
+        "Добро пожаловать в *Pocket Signal Pro*!\n\nДоступные экспирации: *1 мин, 2 мин, 3 мин, 5 мин* (анализ по закрытым свечам + защита от уровней).",
         parse_mode="Markdown",
         reply_markup=markup,
     )
