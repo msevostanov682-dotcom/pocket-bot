@@ -1,5 +1,7 @@
+
 import os
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
 from flask import Flask, render_template, request, jsonify
@@ -80,25 +82,27 @@ def get_strategy_params(expiration_sec):
         return {"label": "3 мин", "ema_fast": 9, "ema_slow": 21, "rsi_period": 14, "bb_period": 20}
     else:
         return {"label": "5 мин", "ema_fast": 15, "ema_slow": 35, "rsi_period": 21, "bb_period": 30}
-
-def analyze_pair(pair_name, expiration_sec):
+       def analyze_pair(pair_name, expiration_sec):
     symbol = FOREX_PAIRS.get(pair_name)
     if not symbol:
-        return {"error": "Неизвестная валютная пара."}
+        return {"pair": pair_name, "direction": "WAIT", "confidence": 0, "details": "Неизвестная пара"}
 
     cfg = get_strategy_params(expiration_sec)
 
-    data = yf.download(
-        tickers=symbol,
-        period="1d",
-        interval="1m",
-        progress=False,
-        auto_adjust=False,
-        threads=False,
-    )
+    try:
+        data = yf.download(
+            tickers=symbol,
+            period="1d",
+            interval="1m",
+            progress=False,
+            auto_adjust=False,
+            threads=False,
+        )
+    except Exception:
+        return {"pair": pair_name, "direction": "WAIT", "confidence": 0, "details": "Ошибка загрузки котировок"}
 
     if data is None or data.empty or len(data) < 42:
-        return {"error": "Нет котировок от Yahoo Finance. Попробуйте через минуту."}
+        return {"pair": pair_name, "direction": "WAIT", "confidence": 0, "details": "Нет котировок от Yahoo Finance"}
 
     if isinstance(data.columns, pd.MultiIndex):
         data.columns = data.columns.get_level_values(0)
@@ -121,7 +125,6 @@ def analyze_pair(pair_name, expiration_sec):
     _, _, macd_hist = calc_macd(close, 6, 13, 5)
     atr = calc_atr(data, 14)
 
-    # Берем ПОСЛЕДНЮЮ ЗАКРЫТУЮ свечу (-2), чтобы не ловить секундный шум текущей свечи (-1)
     c_closed = float(close.iloc[-2])
     o_closed = float(open_p.iloc[-2])
     h_closed = float(high.iloc[-2])
@@ -136,23 +139,21 @@ def analyze_pair(pair_name, expiration_sec):
     bb_mid_last = float(bb_mid.iloc[-2])
     bb_up_last, bb_low_last = float(bb_upper.iloc[-2]), float(bb_lower.iloc[-2])
 
-    # ЗАЩИТА 1: Аномальный скачок свечи (ATR)
     candle_size = h_closed - l_closed
     if atr_last > 0 and candle_size > (atr_last * 2.1):
         return {
+            "pair": pair_name,
             "direction": "WAIT",
             "confidence": 40,
             "price": round(c_live, 5),
             "expiration": cfg["label"],
             "score": "0/5",
-            "details": "Аномальный выстрел свечи (ATR) — высокий риск отката на финише.",
+            "details": "Аномальный выстрел свечи (ATR).",
         }
 
-    # ЗАЩИТА 2: Уставший тренд (4 закрытые одноцветные свечи подряд)
     last_4_bull = sum(1 for i in range(-5, -1) if float(close.iloc[i]) > float(open_p.iloc[i]))
     last_4_bear = sum(1 for i in range(-5, -1) if float(close.iloc[i]) < float(open_p.iloc[i]))
 
-    # ЗАЩИТА 3: Уровни поддержки и сопротивления за последние 30 закрытых свечей
     recent_high = float(high.iloc[-31:-1].max())
     recent_low = float(low.iloc[-31:-1].min())
     channel_height = recent_high - recent_low
@@ -160,9 +161,9 @@ def analyze_pair(pair_name, expiration_sec):
     near_support = channel_height > 0 and (c_closed - recent_low) / channel_height < 0.14
 
     up_score, down_score = 0, 0
-    reasons_up, reasons_down = [], []
+    reasons_up = []
+    reasons_down = []
 
-    # 1. EMA + подтверждение текущей живой цены
     if ef_last > es_last and c_closed > ef_last and c_live >= c_closed:
         up_score += 1
         reasons_up.append(f"EMA {cfg['ema_fast']}>{cfg['ema_slow']}")
@@ -170,7 +171,6 @@ def analyze_pair(pair_name, expiration_sec):
         down_score += 1
         reasons_down.append(f"EMA {cfg['ema_fast']}<{cfg['ema_slow']}")
 
-    # 2. RSI (запас хода до перегрева)
     if 51 < rsi_last < 71:
         up_score += 1
         reasons_up.append(f"RSI {rsi_last:.0f}↗")
@@ -178,7 +178,6 @@ def analyze_pair(pair_name, expiration_sec):
         down_score += 1
         reasons_down.append(f"RSI {rsi_last:.0f}↘")
 
-    # 3. Stochastic
     if k_last > d_last and k_last < 76:
         up_score += 1
         reasons_up.append("Stoch ↗")
@@ -186,7 +185,6 @@ def analyze_pair(pair_name, expiration_sec):
         down_score += 1
         reasons_down.append("Stoch ↘")
 
-    # 4. MACD
     if hist_last > hist_prev and hist_last > 0:
         up_score += 1
         reasons_up.append("MACD +")
@@ -194,7 +192,6 @@ def analyze_pair(pair_name, expiration_sec):
         down_score += 1
         reasons_down.append("MACD -")
 
-    # 5. Bollinger Bands
     if bb_mid_last < c_closed < bb_up_last:
         up_score += 1
         reasons_up.append("BB ↗")
@@ -202,13 +199,11 @@ def analyze_pair(pair_name, expiration_sec):
         down_score += 1
         reasons_down.append("BB ↘")
 
-    # Блокировка, если цена уперлась в уровень или серия затянулась
     if near_resistance or last_4_bull == 4:
         up_score -= 2
     if near_support or last_4_bear == 4:
         down_score -= 2
 
-    # Фильтр длинных теней свечи
     if candle_size > 0:
         upper_wick = h_closed - max(o_closed, c_closed)
         lower_wick = min(o_closed, c_closed) - l_closed
@@ -220,6 +215,7 @@ def analyze_pair(pair_name, expiration_sec):
     if up_score >= 4 and up_score > down_score:
         conf = 83 if up_score == 4 else 92
         return {
+            "pair": pair_name,
             "direction": "BUY",
             "confidence": conf,
             "price": round(c_live, 5),
@@ -230,6 +226,7 @@ def analyze_pair(pair_name, expiration_sec):
     elif down_score >= 4 and down_score > up_score:
         conf = 83 if down_score == 4 else 92
         return {
+            "pair": pair_name,
             "direction": "SELL",
             "confidence": conf,
             "price": round(c_live, 5),
@@ -239,30 +236,43 @@ def analyze_pair(pair_name, expiration_sec):
         }
     else:
         best_score = max(0, max(up_score, down_score))
-        block_note = ""
-        if near_resistance or near_support:
-            block_note = " (цена уперлась в уровень 30м)"
-        elif last_4_bull == 4 or last_4_bear == 4:
-            block_note = " (4 свечи подряд — риск отката)"
         return {
+            "pair": pair_name,
             "direction": "WAIT",
             "confidence": 45 + best_score * 6,
             "price": round(c_live, 5),
             "expiration": cfg["label"],
             "score": f"{best_score}/5",
-            "details": f"Нет чистого входа ({best_score}/5){block_note}.",
+            "details": f"Лучший результат по паре: {best_score}/5.",
         }
 
 @app.route("/")
 def index():
     return render_template("index.html", pairs=list(FOREX_PAIRS.keys()))
 
-@app.route("/api/signal", methods=["POST"])
-def get_signal():
+@app.route("/api/scan", methods=["POST"])
+def scan_pairs():
     body = request.get_json() or {}
-    pair = body.get("pair", "EUR/USD")
+    pairs_list = body.get("pairs", ["EUR/USD"])[:8]
     exp_sec = int(body.get("expiration", 120))
-    return jsonify(analyze_pair(pair, exp_sec))
+    min_conf = int(body.get("min_conf", 75))
+    cfg = get_strategy_params(exp_sec)
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(executor.map(lambda p: analyze_pair(p, exp_sec), pairs_list))
+
+    valid_signals = [r for r in results if r.get("direction") in ("BUY", "SELL") and r.get("confidence", 0) >= min_conf]
+
+    if valid_signals:
+        best = max(valid_signals, key=lambda x: x["confidence"])
+        return jsonify(best)
+
+    return jsonify({
+        "direction": "WAIT",
+        "scanned_count": len(pairs_list),
+        "expiration": cfg["label"],
+        "details": "Ни на одной из выбранных пар сейчас нет чистого входа (4/5 или 5/5). Подождите следующую свечу.",
+    })
 
 @bot.message_handler(commands=["start"])
 def send_welcome(message):
@@ -270,7 +280,7 @@ def send_welcome(message):
     markup.add(InlineKeyboardButton(text="📊 Открыть Pocket Signal Pro", web_app=WebAppInfo(url=WEBAPP_URL)))
     bot.send_message(
         message.chat.id,
-        "Добро пожаловать в *Pocket Signal Pro*!\n\nДоступные экспирации: *1 мин, 2 мин, 3 мин, 5 мин* (анализ по закрытым свечам + защита от уровней).",
+        "Добро пожаловать в *Pocket Signal Pro*!\n\nОтметьте до 8 любимых пар звёздочкой и нажмите *«СКАНИРОВАТЬ ВЫБРАННЫЕ»*.",
         parse_mode="Markdown",
         reply_markup=markup,
     )
@@ -281,4 +291,4 @@ def run_bot():
 if __name__ == "__main__":
     threading.Thread(target=run_bot, daemon=True).start()
     port = int(os.environ.get("PORT", 5000))
-    app.run(host="0.0.0.0", port=port)
+    app.run(host="0.0.0.0", port=port) 
