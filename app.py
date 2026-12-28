@@ -1,7 +1,5 @@
-
 import os
 import threading
-from concurrent.futures import ThreadPoolExecutor
 import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
 from flask import Flask, render_template, request, jsonify
@@ -82,30 +80,13 @@ def get_strategy_params(expiration_sec):
         return {"label": "3 мин", "ema_fast": 9, "ema_slow": 21, "rsi_period": 14, "bb_period": 20}
     else:
         return {"label": "5 мин", "ema_fast": 15, "ema_slow": 35, "rsi_period": 21, "bb_period": 30}
-       def analyze_pair(pair_name, expiration_sec):
-    symbol = FOREX_PAIRS.get(pair_name)
-    if not symbol:
-        return {"pair": pair_name, "direction": "WAIT", "confidence": 0, "details": "Неизвестная пара"}
-
-    cfg = get_strategy_params(expiration_sec)
-
-    try:
-        data = yf.download(
-            tickers=symbol,
-            period="1d",
-            interval="1m",
-            progress=False,
-            auto_adjust=False,
-            threads=False,
-        )
-    except Exception:
-        return {"pair": pair_name, "direction": "WAIT", "confidence": 0, "details": "Ошибка загрузки котировок"}
-
+        def evaluate_df(pair_name, data, cfg):
     if data is None or data.empty or len(data) < 42:
-        return {"pair": pair_name, "direction": "WAIT", "confidence": 0, "details": "Нет котировок от Yahoo Finance"}
+        return None
 
-    if isinstance(data.columns, pd.MultiIndex):
-        data.columns = data.columns.get_level_values(0)
+    data = data.dropna(subset=["Close", "Open", "High", "Low"])
+    if len(data) < 42:
+        return None
 
     close = data["Close"]
     open_p = data["Open"]
@@ -141,15 +122,7 @@ def get_strategy_params(expiration_sec):
 
     candle_size = h_closed - l_closed
     if atr_last > 0 and candle_size > (atr_last * 2.1):
-        return {
-            "pair": pair_name,
-            "direction": "WAIT",
-            "confidence": 40,
-            "price": round(c_live, 5),
-            "expiration": cfg["label"],
-            "score": "0/5",
-            "details": "Аномальный выстрел свечи (ATR).",
-        }
+        return None
 
     last_4_bull = sum(1 for i in range(-5, -1) if float(close.iloc[i]) > float(open_p.iloc[i]))
     last_4_bear = sum(1 for i in range(-5, -1) if float(close.iloc[i]) < float(open_p.iloc[i]))
@@ -234,17 +207,7 @@ def get_strategy_params(expiration_sec):
             "score": f"{down_score}/5",
             "details": ", ".join(reasons_down),
         }
-    else:
-        best_score = max(0, max(up_score, down_score))
-        return {
-            "pair": pair_name,
-            "direction": "WAIT",
-            "confidence": 45 + best_score * 6,
-            "price": round(c_live, 5),
-            "expiration": cfg["label"],
-            "score": f"{best_score}/5",
-            "details": f"Лучший результат по паре: {best_score}/5.",
-        }
+    return None
 
 @app.route("/")
 def index():
@@ -253,15 +216,42 @@ def index():
 @app.route("/api/scan", methods=["POST"])
 def scan_pairs():
     body = request.get_json() or {}
-    pairs_list = body.get("pairs", ["EUR/USD"])[:8]
+    pairs_list = [p for p in body.get("pairs", ["EUR/USD"])[:8] if p in FOREX_PAIRS]
     exp_sec = int(body.get("expiration", 120))
     min_conf = int(body.get("min_conf", 75))
     cfg = get_strategy_params(exp_sec)
 
-    with ThreadPoolExecutor(max_workers=4) as executor:
-        results = list(executor.map(lambda p: analyze_pair(p, exp_sec), pairs_list))
+    if not pairs_list:
+        return jsonify({"error": "Не выбраны валютные пары."})
 
-    valid_signals = [r for r in results if r.get("direction") in ("BUY", "SELL") and r.get("confidence", 0) >= min_conf]
+    symbols = [FOREX_PAIRS[p] for p in pairs_list]
+
+    try:
+        raw = yf.download(
+            tickers=symbols,
+            period="1d",
+            interval="1m",
+            group_by="ticker",
+            progress=False,
+            auto_adjust=False,
+            threads=False,
+        )
+    except Exception:
+        return jsonify({"error": "Ошибка загрузки котировок от Yahoo Finance. Повторите через 5 секунд."})
+
+    if raw is None or raw.empty:
+        return jsonify({"error": "Нет котировок от Yahoo Finance. Повторите запрос."})
+
+    valid_signals = []
+    for pair_name in pairs_list:
+        sym = FOREX_PAIRS[pair_name]
+        try:
+            df_pair = raw if len(symbols) == 1 else raw[sym]
+            res = evaluate_df(pair_name, df_pair, cfg)
+            if res and res["confidence"] >= min_conf:
+                valid_signals.append(res)
+        except Exception:
+            continue
 
     if valid_signals:
         best = max(valid_signals, key=lambda x: x["confidence"])
@@ -291,4 +281,4 @@ def run_bot():
 if __name__ == "__main__":
     threading.Thread(target=run_bot, daemon=True).start()
     port = int(os.environ.get("PORT", 5000))
-    app.run(host="0.0.0.0", port=port) 
+    app.run(host="0.0.0.0", port=port)
