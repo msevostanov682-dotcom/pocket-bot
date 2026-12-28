@@ -17,29 +17,31 @@
         }
         * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
         body { background: var(--bg); color: var(--text); margin: 0; padding: 16px; }
-        .header { text-align: center; margin-bottom: 16px; }
+        .header { text-align: center; margin-bottom: 14px; }
         .header h1 { color: var(--gold); font-size: 20px; margin: 0 0 4px; letter-spacing: 1px; }
         .header p { color: var(--muted); font-size: 12px; margin: 0; }
         .search-box {
             width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #2a2f3d;
-            background: var(--card); color: var(--text); margin-bottom: 12px; font-size: 14px;
+            background: var(--card); color: var(--text); margin-bottom: 10px; font-size: 14px;
         }
         .pairs-grid {
             display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
-            max-height: 220px; overflow-y: auto; margin-bottom: 16px; padding-right: 4px;
+            max-height: 210px; overflow-y: auto; margin-bottom: 14px; padding-right: 4px;
         }
         .pair-btn {
             background: var(--card); border: 1px solid #2a2f3d; color: var(--text);
             padding: 10px 8px; border-radius: 10px; font-size: 13px; font-weight: 600; cursor: pointer;
+            display: flex; justify-content: space-between; align-items: center;
         }
         .pair-btn.selected {
-            border-color: var(--gold); background: rgba(212, 175, 55, 0.15); color: var(--gold-bright);
+            border-color: var(--gold); background: rgba(212, 175, 55, 0.18); color: var(--gold-bright);
         }
         .section-title {
-            font-size: 13px; color: var(--muted); margin-bottom: 8px; display: flex; justify-content: space-between;
+            font-size: 13px; color: var(--muted); margin-bottom: 6px; display: flex; justify-content: space-between;
         }
+        .clear-link { color: var(--gold); cursor: pointer; text-decoration: underline; font-size: 12px; }
         .time-grid {
-            display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px;
+            display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px;
         }
         .time-btn {
             background: var(--card); border: 1px solid #2a2f3d; color: var(--text);
@@ -49,7 +51,7 @@
             border-color: var(--gold); background: rgba(212, 175, 55, 0.15); color: var(--gold-bright);
         }
         .slider-box {
-            background: var(--card); padding: 12px; border-radius: 12px; border: 1px solid #2a2f3d; margin-bottom: 16px;
+            background: var(--card); padding: 10px 12px; border-radius: 12px; border: 1px solid #2a2f3d; margin-bottom: 14px;
         }
         input[type="range"] { width: 100%; accent-color: var(--gold); }
         .action-btn {
@@ -59,23 +61,28 @@
         }
         .action-btn:disabled { opacity: 0.6; }
         .result-card {
-            margin-top: 16px; background: var(--card); border: 1px solid var(--gold);
+            margin-top: 14px; background: var(--card); border: 1px solid var(--gold);
             border-radius: 12px; padding: 14px; display: none;
         }
-        .dir-buy { color: var(--green); font-size: 20px; font-weight: 800; }
-        .dir-sell { color: var(--red); font-size: 20px; font-weight: 800; }
-        .dir-wait { color: var(--gold); font-size: 20px; font-weight: 800; }
+        .dir-buy { color: var(--green); font-size: 21px; font-weight: 800; }
+        .dir-sell { color: var(--red); font-size: 21px; font-weight: 800; }
+        .dir-wait { color: var(--gold); font-size: 19px; font-weight: 800; }
         .meta { font-size: 13px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
-        .disclaimer { font-size: 11px; color: #666e80; text-align: center; margin-top: 14px; }
+        .disclaimer { font-size: 11px; color: #666e80; text-align: center; margin-top: 12px; }
     </style>
 </head>
 <body>
     <div class="header">
         <h1>POCKET SIGNAL PRO</h1>
-        <p>EMA • RSI • Stoch • MACD • BB • ATR • Уровни</p>
+        <p>Выберите до 8 своих пар и нажмите «Сканировать»</p>
     </div>
 
-    <input type="text" class="search-box" id="searchInput" placeholder="Поиск валютной пары (например, EUR/USD)..." oninput="renderPairs()">
+    <div class="section-title">
+        <span>Выбрано пар: <strong style="color:var(--gold);" id="selectedCount">1</strong> (макс. 8)</span>
+        <span class="clear-link" onclick="resetSelection()">Сбросить</span>
+    </div>
+
+    <input type="text" class="search-box" id="searchInput" placeholder="Поиск пары (EUR, AUD, GBP, CAD)..." oninput="renderPairs()">
     <div class="pairs-grid" id="pairsGrid"></div>
 
     <div class="section-title">
@@ -94,14 +101,44 @@
         <button class="time-btn" onclick="selectTime(300, this)">5 мин</button>
     </div>
 
-    <button class="action-btn" id="getBtn" onclick="requestSignal()">ПОЛУЧИТЬ СИГНАЛ</button>
+    <button class="action-btn" id="getBtn" onclick="scanSelected()">🔍 СКАНИРОВАТЬ ВЫБРАННЫЕ (1)</button>
     <div class="result-card" id="resultCard"></div>
-    <div class="disclaimer">Только реальные пары без OTC. Входите на открытии новой свечи (00–03 сек).</div>
+    <div class="disclaimer">Нажмите «Сканировать» за 4–5 сек до закрытия свечи (на 00:05).</div>
 
     <script>
         const FOREX = {{ pairs | tojson }};
-        let selectedPair = FOREX[0];
+        let saved = JSON.parse(localStorage.getItem('psp_selected_pairs') || 'null');
+        let selectedPairs = (saved && saved.length > 0) ? saved : [FOREX[0]];
         let selectedTime = 120;
+
+        function updateCounter() {
+            document.getElementById('selectedCount').innerText = selectedPairs.length;
+            document.getElementById('getBtn').innerText = `🔍 СКАНИРОВАТЬ ВЫБРАННЫЕ (${selectedPairs.length})`;
+            localStorage.setItem('psp_selected_pairs', JSON.stringify(selectedPairs));
+        }
+
+        function togglePair(pair) {
+            const idx = selectedPairs.indexOf(pair);
+            if (idx > -1) {
+                if (selectedPairs.length > 1) {
+                    selectedPairs.splice(idx, 1);
+                }
+            } else {
+                if (selectedPairs.length >= 8) {
+                    alert('Можно выбрать максимум 8 пар одновременно для быстрого сканирования.');
+                    return;
+                }
+                selectedPairs.push(pair);
+            }
+            updateCounter();
+            renderPairs();
+        }
+
+        function resetSelection() {
+            selectedPairs = [FOREX[0]];
+            updateCounter();
+            renderPairs();
+        }
 
         function renderPairs() {
             const query = document.getElementById('searchInput').value.toLowerCase();
@@ -109,10 +146,11 @@
             const grid = document.getElementById('pairsGrid');
             grid.innerHTML = '';
             list.forEach(pair => {
+                const isSel = selectedPairs.includes(pair);
                 const btn = document.createElement('button');
-                btn.className = 'pair-btn' + (pair === selectedPair ? ' selected' : '');
-                btn.innerText = pair;
-                btn.onclick = () => { selectedPair = pair; renderPairs(); };
+                btn.className = 'pair-btn' + (isSel ? ' selected' : '');
+                btn.innerHTML = `<span>${pair}</span><span>${isSel ? '★' : ''}</span>`;
+                btn.onclick = () => togglePair(pair);
                 grid.appendChild(btn);
             });
         }
@@ -123,55 +161,55 @@
             el.classList.add('selected');
         }
 
-        async function requestSignal() {
+        async function scanSelected() {
             const btn = document.getElementById('getBtn');
             const card = document.getElementById('resultCard');
             const minConf = parseInt(document.getElementById('confSlider').value);
 
             btn.disabled = true;
-            btn.innerText = 'ПРОВЕРКА УРОВНЕЙ И СВЕЧЕЙ...';
+            btn.innerText = `СКАНИРУЕМ ${selectedPairs.length} ПАР...`;
             card.style.display = 'none';
 
             try {
-                const res = await fetch('/api/signal', {
+                const res = await fetch('/api/scan', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ pair: selectedPair, expiration: selectedTime })
+                    body: JSON.stringify({ pairs: selectedPairs, expiration: selectedTime, min_conf: minConf })
                 });
                 const data = await res.json();
 
                 if (data.error) {
                     card.innerHTML = `<div class="dir-wait">НЕТ ДАННЫХ</div><div class="meta">${data.error}</div>`;
-                } else if (data.direction === 'WAIT' || data.confidence < minConf) {
+                } else if (data.direction === 'WAIT') {
                     card.innerHTML = `
                         <div class="dir-wait">ЖДАТЬ ⏳ (НЕТ ЧИСТОГО ВХОДА)</div>
                         <div class="meta">
-                            Пара: <strong>${selectedPair}</strong> (${data.expiration})<br>
-                            Точность: <strong>${data.confidence}%</strong> (фильтр ${minConf}%)<br>
-                            Причина: ${data.details}
+                            Проверено пар: <strong>${data.scanned_count}</strong> (${data.expiration})<br>
+                            ${data.details}
                         </div>`;
                 } else {
                     const isBuy = data.direction === 'BUY';
                     const cls = isBuy ? 'dir-buy' : 'dir-sell';
-                    const label = isBuy ? 'ВВЕРХ (BUY) 🟢' : 'ВНИЗ (SELL) 🔴';
+                    const label = isBuy ? `${data.pair} — ВВЕРХ (BUY) 🟢` : `${data.pair} — ВНИЗ (SELL) 🔴`;
                     card.innerHTML = `
                         <div class="${cls}">${label}</div>
                         <div class="meta">
-                            Пара: <strong>${selectedPair}</strong> • Время: <strong>${data.expiration}</strong><br>
-                            Цена: <strong>${data.price}</strong> • Точность: <strong>${data.confidence}%</strong> (${data.score})<br>
+                            Время сделки: <strong>${data.expiration}</strong> • Точность: <strong>${data.confidence}%</strong> (${data.score})<br>
+                            Цена: <strong>${data.price}</strong><br>
                             Подтверждение: ${data.details}
                         </div>`;
                 }
                 card.style.display = 'block';
             } catch (e) {
-                card.innerHTML = `<div class="dir-wait">ОШИБКА СЕТИ</div><div class="meta">Не удалось получить ответ от сервера.</div>`;
+                card.innerHTML = `<div class="dir-wait">ОШИБКА СЕТИ</div><div class="meta">Не удалось связаться с сервером.</div>`;
                 card.style.display = 'block';
             } finally {
                 btn.disabled = false;
-                btn.innerText = 'ПОЛУЧИТЬ СИГНАЛ';
+                updateCounter();
             }
         }
 
+        updateCounter();
         renderPairs();
     </script>
 </body>
