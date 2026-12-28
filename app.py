@@ -78,11 +78,11 @@ def get_strategy_params(expiration_sec):
         return {"label": "2 мин", "ema_fast": 7, "ema_slow": 17, "rsi_period": 10, "bb_period": 18}
     elif expiration_sec == 180:
         return {"label": "3 мин", "ema_fast": 9, "ema_slow": 21, "rsi_period": 14, "bb_period": 20}
-    else:
-        return {"label": "5 мин", "ema_fast": 15, "ema_slow": 35, "rsi_period": 21, "bb_period": 30}
-        def evaluate_df(pair_name, data, cfg):
-    if data is None or data.empty or len(data) < 42:
-        return None
+else:
+return {"label": "5 мин", "ema_fast": 15, "ema_slow": 35, "rsi_period": 21, "bb_period": 30} 
+def evaluate_df(pair_name, data, cfg):
+if data is None or data.empty or len(data) < 42:
+return None
 
     data = data.dropna(subset=["Close", "Open", "High", "Low"])
     if len(data) < 42:
