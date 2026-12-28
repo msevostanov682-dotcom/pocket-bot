@@ -136,10 +136,10 @@ def evaluate_df(pair_name, data, cfg):
     up_score, down_score = 0, 0
     reasons_up = []
     reasons_down = []
-      if ef_last > es_last and c_closed > ef_last and c_live >= c_closed:
+ if ef_last > es_last and c_closed > ef_last and c_live >= c_closed:
         up_score += 1
         reasons_up.append(f"EMA {cfg['ema_fast']}>{cfg['ema_slow']}")
-    elif ef_last < es_last and c_closed < ef_last and c_live <= c_closed:
+ elif ef_last < es_last and c_closed < ef_last and c_live <= c_closed:
         down_score += 1
         reasons_down.append(f"EMA {cfg['ema_fast']}<{cfg['ema_slow']}")
 
